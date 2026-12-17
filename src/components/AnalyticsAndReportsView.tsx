@@ -11,19 +11,20 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js';
-import { Download, FileJson, Printer } from 'lucide-react';
+import { Download, FileJson, FileText, Printer } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Translations } from '../i18n/translations';
-import {
-  type AppSettings,
-  type ChartGranularity,
-  type CompanyFilter,
-  PARCEL_COMPANIES,
-  type ReportScope,
-  type WorkDayRecord,
+import { TRANSLATIONS, type Translations } from '../i18n/translations';
+import type {
+  AppSettings,
+  ChartGranularity,
+  CompanyFilter,
+  ReportExportOptions,
+  ReportScope,
+  WorkDayRecord,
 } from '../types/tracker';
 import {
   aggregateRecordsForCharts,
+  buildOfficialReportHtml,
   buildReportCsv,
   buildReportJson,
   computeDayEarnings,
@@ -32,6 +33,7 @@ import {
   formatDateDisplay,
   formatNumber,
   generateReport,
+  getOrderedCompanies,
   getTodayIsoDate,
 } from '../utils/calculations';
 
@@ -78,6 +80,21 @@ export function AnalyticsAndReportsView({
   const [companyFilter, setCompanyFilter] = useState<CompanyFilter>('all');
   const [chartFrom, setChartFrom] = useState<string>('');
   const [chartTo, setChartTo] = useState<string>('');
+
+  const availableCompanies = useMemo(
+    () =>
+      getOrderedCompanies(
+        settings.companies.map((c) => c.name),
+        records
+      ),
+    [settings.companies, records]
+  );
+
+  useEffect(() => {
+    if (companyFilter !== 'all' && !availableCompanies.includes(companyFilter)) {
+      setCompanyFilter('all');
+    }
+  }, [availableCompanies, companyFilter]);
 
   const earningsCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const parcelsCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -213,6 +230,29 @@ export function AnalyticsAndReportsView({
   const [reportFrom, setReportFrom] = useState<string>(today.slice(0, 8) + '01');
   const [reportTo, setReportTo] = useState<string>(today);
 
+  // Flexible & Official Report options
+  const [personName, setPersonName] = useState<string>(settings.driverName ?? '');
+  const [documentTitle, setDocumentTitle] = useState<string>(t.analytics.defaultDocumentTitle);
+  const [includeSummary, setIncludeSummary] = useState<boolean>(true);
+  const [includeCompanyBreakdown, setIncludeCompanyBreakdown] = useState<boolean>(true);
+  const [includeDailyTable, setIncludeDailyTable] = useState<boolean>(true);
+  const [includeNotes, setIncludeNotes] = useState<boolean>(true);
+  const [includeSignature, setIncludeSignature] = useState<boolean>(true);
+
+  useEffect(() => {
+    setPersonName(settings.driverName ?? '');
+  }, [settings.driverName]);
+
+  useEffect(() => {
+    const arDefault = TRANSLATIONS.ar.analytics.defaultDocumentTitle;
+    const deDefault = TRANSLATIONS.de.analytics.defaultDocumentTitle;
+    setDocumentTitle((prev) =>
+      prev === arDefault || prev === deDefault || !prev.trim()
+        ? t.analytics.defaultDocumentTitle
+        : prev
+    );
+  }, [t.analytics.defaultDocumentTitle]);
+
   const monthOptions = useMemo(() => {
     const locale = settings.language === 'ar' ? 'ar-EG' : 'de-DE';
     return Array.from({ length: 12 }, (_, idx) => ({
@@ -259,24 +299,55 @@ export function AnalyticsAndReportsView({
     ]
   );
 
+  const exportOptions: ReportExportOptions = useMemo(
+    () => ({
+      personName,
+      documentTitle,
+      includeSummary,
+      includeCompanyBreakdown,
+      includeDailyTable,
+      includeNotes,
+      includeSignature,
+    }),
+    [
+      personName,
+      documentTitle,
+      includeSummary,
+      includeCompanyBreakdown,
+      includeDailyTable,
+      includeNotes,
+      includeSignature,
+    ]
+  );
+
   const handleExportCsv = () => {
-    const csv = buildReportCsv(report, settings, {
-      date: t.history.colDate,
-      company: t.history.colCompany,
-      delivered: t.history.colDelivered,
-      returned: t.history.colReturned,
-      processed: t.history.processedItems,
-      rate: t.history.colRate,
-      earnings: t.history.colEarnings,
-      notes: t.history.colNotes,
-      summaryTitle: t.analytics.reportPeriodLabel,
-      workDays: t.analytics.reportWorkDays,
-      totalDelivered: t.analytics.reportDelivered,
-      totalReturned: t.analytics.reportReturned,
-      totalEarnings: t.analytics.reportEarnings,
-      avgEarnings: t.analytics.reportAvgEarnings,
-      avgParcels: t.analytics.reportAvgParcels,
-    });
+    const csv = buildReportCsv(
+      report,
+      settings,
+      {
+        date: t.history.colDate,
+        company: t.history.colCompany,
+        delivered: t.history.colDelivered,
+        returned: t.history.colReturned,
+        processed: t.history.processedItems,
+        rate: t.history.colRate,
+        earnings: t.history.colEarnings,
+        notes: t.history.colNotes,
+        summaryTitle: t.analytics.reportPeriodLabel,
+        workDays: t.analytics.reportWorkDays,
+        totalDelivered: t.analytics.reportDelivered,
+        totalReturned: t.analytics.reportReturned,
+        totalEarnings: t.analytics.reportEarnings,
+        avgEarnings: t.analytics.reportAvgEarnings,
+        avgParcels: t.analytics.reportAvgParcels,
+        personLabel: t.analytics.personNameLabel,
+        companyScopeLabel: t.analytics.companyScopeLabel,
+        companyBreakdownTitle: t.analytics.companyBreakdownTitle,
+        shareLabel: t.analytics.shareLabel,
+        companyAllLabel: t.history.companyAll,
+      },
+      exportOptions
+    );
     downloadTextFile(
       `pakettracker-report-${report.fromDate}_${report.toDate}.csv`,
       csv,
@@ -285,11 +356,59 @@ export function AnalyticsAndReportsView({
   };
 
   const handleExportJson = () => {
-    const json = buildReportJson(report, settings);
+    const json = buildReportJson(report, settings, exportOptions);
     downloadTextFile(
       `pakettracker-report-${report.fromDate}_${report.toDate}.json`,
       json,
       'application/json;charset=utf-8;'
+    );
+  };
+
+  const handleExportOfficialHtml = () => {
+    const html = buildOfficialReportHtml(
+      report,
+      settings,
+      {
+        brandName: t.brandName,
+        statementBadge: t.analytics.officialStatementBadge,
+        personLabel: t.analytics.personNameLabel,
+        unspecifiedPerson: t.analytics.unspecifiedPerson,
+        issueDateLabel: t.analytics.issueDateLabel,
+        referenceLabel: t.analytics.referenceLabel,
+        periodLabel: t.analytics.reportPeriodLabel,
+        companyScopeLabel: t.analytics.companyScopeLabel,
+        companyAllLabel: t.history.companyAll,
+        currencyLabel: t.analytics.currencyLabel,
+        workDays: t.analytics.reportWorkDays,
+        delivered: t.analytics.reportDelivered,
+        returned: t.analytics.reportReturned,
+        totalEarnings: t.analytics.reportEarnings,
+        avgEarnings: t.analytics.reportAvgEarnings,
+        avgParcels: t.analytics.reportAvgParcels,
+        bestIncomeDay: t.analytics.reportBestIncomeDay,
+        bestProdDay: t.analytics.reportBestProdDay,
+        companyBreakdownTitle: t.analytics.companyBreakdownTitle,
+        colDate: t.history.colDate,
+        colCompany: t.history.colCompany,
+        colDelivered: t.history.colDelivered,
+        colReturned: t.history.colReturned,
+        colProcessed: t.history.processedItems,
+        colRate: t.history.colRate,
+        colEarnings: t.history.colEarnings,
+        colNotes: t.history.colNotes,
+        shareLabel: t.analytics.shareLabel,
+        signaturePersonLabel: t.analytics.signaturePersonLabel,
+        signatureDateLabel: t.analytics.signatureDateLabel,
+        signatureNote: t.analytics.signatureNote,
+        emptyRowsText: t.analytics.reportEmpty,
+      },
+      exportOptions,
+      today
+    );
+    downloadTextFile(
+      `pakettracker-official-report-${report.fromDate}_${report.toDate}.html`,
+      html,
+      'text/html;charset=utf-8;'
     );
   };
 
@@ -396,7 +515,7 @@ export function AnalyticsAndReportsView({
                 role="group"
                 aria-label={t.history.colCompany}
               >
-                {(['all', ...PARCEL_COMPANIES] as CompanyFilter[]).map((c) => (
+                {(['all', ...availableCompanies] as CompanyFilter[]).map((c) => (
                   <button
                     key={c}
                     type="button"
@@ -551,6 +670,15 @@ export function AnalyticsAndReportsView({
                 </button>
                 <button
                   type="button"
+                  data-testid="export-html-btn"
+                  onClick={handleExportOfficialHtml}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#0F2942] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F2942] hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <FileText className="h-4 w-4" aria-hidden="true" />
+                  <span>{t.actions.exportHtml}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173B5E] whitespace-nowrap"
                 >
@@ -592,7 +720,7 @@ export function AnalyticsAndReportsView({
                 role="group"
                 aria-label={t.history.colCompany}
               >
-                {(['all', ...PARCEL_COMPANIES] as CompanyFilter[]).map((c) => (
+                {(['all', ...availableCompanies] as CompanyFilter[]).map((c) => (
                   <button
                     key={c}
                     type="button"
@@ -714,143 +842,362 @@ export function AnalyticsAndReportsView({
                 </>
               )}
             </div>
+
+            {/* Flexible Report Content & Identity Customization */}
+            <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
+              <p className="text-xs font-bold text-slate-800">{t.analytics.customizeExportTitle}</p>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="report-person-name" className="block text-xs font-semibold text-slate-600">
+                    {t.analytics.personNameLabel}
+                  </label>
+                  <input
+                    id="report-person-name"
+                    type="text"
+                    value={personName}
+                    onChange={(e) => setPersonName(e.target.value)}
+                    placeholder={t.analytics.personNamePlaceholder}
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-[#0F2942] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="report-doc-title" className="block text-xs font-semibold text-slate-600">
+                    {t.analytics.documentTitleLabel}
+                  </label>
+                  <input
+                    id="report-doc-title"
+                    type="text"
+                    value={documentTitle}
+                    onChange={(e) => setDocumentTitle(e.target.value)}
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-[#0F2942] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs font-medium text-slate-700">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+                  <input
+                    id="toggle-report-summary"
+                    type="checkbox"
+                    checked={includeSummary}
+                    onChange={(e) => setIncludeSummary(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F2942]"
+                  />
+                  <span>{t.analytics.toggleSummary}</span>
+                </label>
+
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+                  <input
+                    id="toggle-report-companies"
+                    type="checkbox"
+                    checked={includeCompanyBreakdown}
+                    onChange={(e) => setIncludeCompanyBreakdown(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F2942]"
+                  />
+                  <span>{t.analytics.toggleCompanyBreakdown}</span>
+                </label>
+
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+                  <input
+                    id="toggle-report-daily"
+                    type="checkbox"
+                    checked={includeDailyTable}
+                    onChange={(e) => setIncludeDailyTable(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F2942]"
+                  />
+                  <span>{t.analytics.toggleDailyTable}</span>
+                </label>
+
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+                  <input
+                    id="toggle-report-notes"
+                    type="checkbox"
+                    checked={includeNotes}
+                    disabled={!includeDailyTable}
+                    onChange={(e) => setIncludeNotes(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F2942] disabled:opacity-40"
+                  />
+                  <span className={!includeDailyTable ? 'text-slate-400' : ''}>{t.analytics.toggleNotes}</span>
+                </label>
+
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+                  <input
+                    id="toggle-report-signature"
+                    type="checkbox"
+                    checked={includeSignature}
+                    onChange={(e) => setIncludeSignature(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F2942]"
+                  />
+                  <span>{t.analytics.toggleSignature}</span>
+                </label>
+              </div>
+            </div>
           </div>
 
-          {/* Printable Report Card */}
-          <div className="print-container rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
+          {/* Official Printable Document Preview */}
+          <article className="print-container rounded-2xl border border-slate-300 border-t-4 border-t-[#0F2942] bg-white p-5 sm:p-8 shadow-xs">
+            {/* Official Letterhead */}
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-200 pb-5">
               <div>
-                <h2 className="text-lg font-bold text-[#0F2942]">{t.brandName} — {t.analytics.reportsTitle}</h2>
-                <p className="mt-1 text-xs text-slate-600 tabular-nums">
-                  {t.analytics.reportPeriodLabel}:{' '}
-                  <span className="font-data font-semibold">
+                <p className="text-xs font-bold tracking-wide text-[#0F2942] uppercase">
+                  {t.brandName} · {t.analytics.officialStatementBadge}
+                </p>
+                <h2 className="mt-1 text-xl sm:text-2xl font-extrabold text-[#0F2942]">
+                  {documentTitle.trim() || t.analytics.defaultDocumentTitle}
+                </h2>
+              </div>
+
+              <div className="text-start sm:text-end text-xs text-slate-600 space-y-1">
+                <p>
+                  <span className="font-semibold text-slate-800">{t.analytics.referenceLabel}:</span>{' '}
+                  <span dir="ltr" className="font-data inline-block">
+                    PT-{report.fromDate.replace(/-/g, '')}-{report.toDate.replace(/-/g, '')}
+                  </span>
+                </p>
+                <p>
+                  <span className="font-semibold text-slate-800">{t.analytics.issueDateLabel}:</span>{' '}
+                  <span dir="ltr" className="font-data inline-block">
+                    {formatDateDisplay(today, settings.dateFormat)}
+                  </span>
+                </p>
+              </div>
+            </header>
+
+            {/* Formal Metadata Grid */}
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:grid-cols-4">
+              <div>
+                <p className="text-[11px] font-medium text-slate-500">{t.analytics.personNameLabel}</p>
+                <p data-testid="report-person-name" className="mt-0.5 text-sm font-bold text-[#0F2942]">
+                  {personName.trim() || t.analytics.unspecifiedPerson}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-slate-500">{t.analytics.reportPeriodLabel}</p>
+                <p className="mt-0.5 font-data text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+                  <span dir="ltr" className="inline-block">
                     {formatDateDisplay(report.fromDate, settings.dateFormat)} –{' '}
                     {formatDateDisplay(report.toDate, settings.dateFormat)}
                   </span>
-                  <span className="mx-1.5 text-slate-300">·</span>
-                  <span className="font-semibold text-[#0F2942]">
-                    {companyFilter === 'all' ? t.history.companyAll : companyFilter}
-                  </span>
                 </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-slate-500">{t.analytics.companyScopeLabel}</p>
+                <p className="mt-0.5 text-sm font-bold text-[#0F2942]">
+                  {companyFilter === 'all' ? t.history.companyAll : companyFilter}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-slate-500">{t.analytics.currencyLabel}</p>
+                <p className="mt-0.5 font-data text-sm font-bold text-slate-900">{settings.currency}</p>
               </div>
             </div>
 
             {/* Report 8 Required KPIs */}
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportWorkDays}</p>
-                <p data-testid="report-work-days" className="mt-1 text-start font-data text-xl font-bold text-[#0F2942] tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatNumber(report.workDaysCount)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportDelivered}</p>
-                <p data-testid="report-delivered" className="mt-1 text-start font-data text-xl font-bold text-emerald-700 tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatNumber(report.totalDelivered)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportReturned}</p>
-                <p data-testid="report-returned" className="mt-1 text-start font-data text-xl font-bold text-red-600 tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatNumber(report.totalReturned)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportEarnings}</p>
-                <p data-testid="report-earnings" className="mt-1 text-start font-data text-xl font-extrabold text-emerald-700 tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatCurrency(report.totalEarnings, settings.currency)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportAvgEarnings}</p>
-                <p className="mt-1 text-start font-data text-lg font-bold text-[#0F2942] tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatCurrency(report.avgDailyEarnings, settings.currency)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportAvgParcels}</p>
-                <p className="mt-1 text-start font-data text-lg font-bold text-[#0F2942] tabular-nums">
-                  <span dir="ltr" className="inline-block">{formatNumber(report.avgDailyParcels, 1)}</span>
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportBestIncomeDay}</p>
-                <p className="mt-1 text-start font-data text-base font-bold text-emerald-700 tabular-nums">
-                  <span dir="ltr" className="inline-block">
+            {includeSummary && (
+              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportWorkDays}</p>
+                  <p data-testid="report-work-days" className="mt-1 text-start font-data text-xl font-bold text-[#0F2942] tabular-nums">
+                    <span dir="ltr" className="inline-block">{formatNumber(report.workDaysCount)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportDelivered}</p>
+                  <p data-testid="report-delivered" className="mt-1 text-start font-data text-xl font-bold text-emerald-700 tabular-nums">
+                    <span dir="ltr" className="inline-block">{formatNumber(report.totalDelivered)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportReturned}</p>
+                  <p data-testid="report-returned" className="mt-1 text-start font-data text-xl font-bold text-red-600 tabular-nums">
+                    <span dir="ltr" className="inline-block">{formatNumber(report.totalReturned)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-emerald-50/70 p-3.5 border border-emerald-200">
+                  <p className="text-xs font-medium text-emerald-900">{t.analytics.reportEarnings}</p>
+                  <p data-testid="report-earnings" className="mt-1 text-start font-data text-xl font-extrabold text-emerald-700 tabular-nums">
+                    <span dir="ltr" className="inline-block whitespace-nowrap">{formatCurrency(report.totalEarnings, settings.currency)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportAvgEarnings}</p>
+                  <p className="mt-1 text-start font-data text-lg font-bold text-[#0F2942] tabular-nums">
+                    <span dir="ltr" className="inline-block whitespace-nowrap">{formatCurrency(report.avgDailyEarnings, settings.currency)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportAvgParcels}</p>
+                  <p className="mt-1 text-start font-data text-lg font-bold text-[#0F2942] tabular-nums">
+                    <span dir="ltr" className="inline-block">{formatNumber(report.avgDailyParcels, 1)}</span>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportBestIncomeDay}</p>
+                  <p className="mt-1 text-start font-data text-base font-bold text-emerald-700 tabular-nums">
+                    <span dir="ltr" className="inline-block whitespace-nowrap">
+                      {report.highestIncomeDay
+                        ? formatCurrency(report.highestIncomeDay.earnings, settings.currency)
+                        : '—'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
                     {report.highestIncomeDay
-                      ? formatCurrency(report.highestIncomeDay.earnings, settings.currency)
+                      ? formatDateDisplay(report.highestIncomeDay.date, settings.dateFormat)
                       : '—'}
-                  </span>
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {report.highestIncomeDay
-                    ? formatDateDisplay(report.highestIncomeDay.date, settings.dateFormat)
-                    : '—'}
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
-                <p className="text-xs text-slate-500">{t.analytics.reportBestProdDay}</p>
-                <p className="mt-1 text-start font-data text-base font-bold text-emerald-700 tabular-nums">
-                  <span dir="ltr" className="inline-block">
-                    {report.highestProductivityDay ? formatNumber(report.highestProductivityDay.delivered) : '—'}
-                  </span>
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {report.highestProductivityDay
-                    ? formatDateDisplay(report.highestProductivityDay.date, settings.dateFormat)
-                    : '—'}
-                </p>
-              </div>
-            </div>
-
-            {/* Report Rows Table */}
-            {report.records.length === 0 ? (
-              <p className="mt-6 text-center text-sm text-slate-500 py-6">{t.analytics.reportEmpty}</p>
-            ) : (
-              <div className="mt-6 overflow-x-auto">
-                <table className="w-full border-collapse text-start text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 font-semibold text-slate-600">
-                      <th className="py-2.5 pe-2 text-start">{t.history.colDate}</th>
-                      <th className="py-2.5 px-2 text-start">{t.history.colCompany}</th>
-                      <th className="py-2.5 px-2 text-end">{t.history.colDelivered}</th>
-                      <th className="py-2.5 px-2 text-end">{t.history.colReturned}</th>
-                      <th className="py-2.5 px-2 text-end">{t.history.processedItems}</th>
-                      <th className="py-2.5 px-2 text-end">{t.history.colRate}</th>
-                      <th className="py-2.5 ps-2 text-end">{t.history.colEarnings}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {report.records.map((r) => (
-                      <tr key={r.id}>
-                        <td className="py-2.5 pe-2 font-data font-medium text-slate-900 tabular-nums">
-                          {formatDateDisplay(r.date, settings.dateFormat)}
-                        </td>
-                        <td className="py-2.5 px-2 font-semibold text-[#0F2942] whitespace-nowrap">
-                          {r.company ?? 'Temu'}
-                        </td>
-                        <td className="py-2.5 px-2 text-end font-data text-emerald-700 tabular-nums" dir="ltr">
-                          {formatNumber(r.delivered)}
-                        </td>
-                        <td className="py-2.5 px-2 text-end font-data text-red-600 tabular-nums" dir="ltr">
-                          {formatNumber(r.returned)}
-                        </td>
-                        <td className="py-2.5 px-2 text-end font-data text-slate-700 tabular-nums" dir="ltr">
-                          {formatNumber(computeDayProcessed(r))}
-                        </td>
-                        <td className="py-2.5 px-2 text-end font-data text-slate-700 tabular-nums" dir="ltr">
-                          {formatCurrency(r.ratePerParcel, settings.currency)}
-                        </td>
-                        <td className="py-2.5 ps-2 text-end font-data font-bold text-emerald-700 tabular-nums" dir="ltr">
-                          {formatCurrency(computeDayEarnings(r), settings.currency)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200/80">
+                  <p className="text-xs text-slate-500">{t.analytics.reportBestProdDay}</p>
+                  <p className="mt-1 text-start font-data text-base font-bold text-emerald-700 tabular-nums">
+                    <span dir="ltr" className="inline-block">
+                      {report.highestProductivityDay ? formatNumber(report.highestProductivityDay.delivered) : '—'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {report.highestProductivityDay
+                      ? formatDateDisplay(report.highestProductivityDay.date, settings.dateFormat)
+                      : '—'}
+                  </p>
+                </div>
               </div>
             )}
-          </div>
+
+            {/* Company Breakdown Table */}
+            {includeCompanyBreakdown && report.companyBreakdown.length > 0 && (
+              <section className="mt-6" data-testid="report-company-breakdown">
+                <h3 className="border-b border-slate-200 pb-2 text-sm font-bold text-[#0F2942]">
+                  {t.analytics.companyBreakdownTitle}
+                </h3>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full border-collapse text-start text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                        <th className="py-2 px-2 text-start">{t.history.colCompany}</th>
+                        <th className="py-2 px-2 text-end">{t.analytics.reportWorkDays}</th>
+                        <th className="py-2 px-2 text-end">{t.history.colDelivered}</th>
+                        <th className="py-2 px-2 text-end">{t.history.colReturned}</th>
+                        <th className="py-2 px-2 text-end">{t.history.colEarnings}</th>
+                        <th className="py-2 px-2 text-end">{t.analytics.shareLabel}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {report.companyBreakdown.map((item) => (
+                        <tr key={item.company}>
+                          <td className="py-2 px-2 font-bold text-[#0F2942] whitespace-nowrap">
+                            {item.company}
+                          </td>
+                          <td className="py-2 px-2 text-end font-data text-slate-700 tabular-nums">
+                            <span dir="ltr" className="inline-block">{formatNumber(item.workDaysCount)}</span>
+                          </td>
+                          <td className="py-2 px-2 text-end font-data text-emerald-700 tabular-nums">
+                            <span dir="ltr" className="inline-block">{formatNumber(item.delivered)}</span>
+                          </td>
+                          <td className="py-2 px-2 text-end font-data text-red-600 tabular-nums">
+                            <span dir="ltr" className="inline-block">{formatNumber(item.returned)}</span>
+                          </td>
+                          <td className="py-2 px-2 text-end font-data font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                            <span dir="ltr" className="inline-block">{formatCurrency(item.earnings, settings.currency)}</span>
+                          </td>
+                          <td className="py-2 px-2 text-end font-data text-slate-600 tabular-nums">
+                            <span dir="ltr" className="inline-block">{formatNumber(item.sharePercent, 1)}%</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {/* Report Daily Ledger Table */}
+            {includeDailyTable && (
+              <section className="mt-6" data-testid="report-daily-table">
+                <h3 className="border-b border-slate-200 pb-2 text-sm font-bold text-[#0F2942]">
+                  {t.analytics.toggleDailyTable}
+                </h3>
+                {report.records.length === 0 ? (
+                  <p className="text-center text-sm text-slate-500 py-6">{t.analytics.reportEmpty}</p>
+                ) : (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full border-collapse text-start text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                          <th className="py-2.5 px-2 text-start">{t.history.colDate}</th>
+                          <th className="py-2.5 px-2 text-start">{t.history.colCompany}</th>
+                          <th className="py-2.5 px-2 text-end">{t.history.colDelivered}</th>
+                          <th className="py-2.5 px-2 text-end">{t.history.colReturned}</th>
+                          <th className="py-2.5 px-2 text-end">{t.history.processedItems}</th>
+                          <th className="py-2.5 px-2 text-end">{t.history.colRate}</th>
+                          <th className="py-2.5 px-2 text-end">{t.history.colEarnings}</th>
+                          {includeNotes && (
+                            <th className="py-2.5 px-2 text-start">{t.history.colNotes}</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {report.records.map((r) => (
+                          <tr key={r.id}>
+                            <td className="py-2.5 px-2 font-data font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                              {formatDateDisplay(r.date, settings.dateFormat)}
+                            </td>
+                            <td className="py-2.5 px-2 font-semibold text-[#0F2942] whitespace-nowrap">
+                              {r.company ?? 'Temu'}
+                            </td>
+                            <td className="py-2.5 px-2 text-end font-data text-emerald-700 tabular-nums">
+                              <span dir="ltr" className="inline-block">{formatNumber(r.delivered)}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-end font-data text-red-600 tabular-nums">
+                              <span dir="ltr" className="inline-block">{formatNumber(r.returned)}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-end font-data text-slate-700 tabular-nums">
+                              <span dir="ltr" className="inline-block">{formatNumber(computeDayProcessed(r))}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-end font-data text-slate-700 tabular-nums whitespace-nowrap">
+                              <span dir="ltr" className="inline-block">{formatCurrency(r.ratePerParcel, settings.currency)}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-end font-data font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                              <span dir="ltr" className="inline-block">{formatCurrency(computeDayEarnings(r), settings.currency)}</span>
+                            </td>
+                            {includeNotes && (
+                              <td className="py-2.5 px-2 text-slate-600 max-w-[200px] truncate">
+                                {r.notes || '—'}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Official Signature & Verification Footer */}
+            {includeSignature && (
+              <footer className="mt-8 border-t border-slate-200 pt-5" data-testid="report-signature-block">
+                <div className="grid grid-cols-1 gap-8 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500">{t.analytics.signaturePersonLabel}</p>
+                    <p className="mt-1 text-sm font-bold text-slate-900">
+                      {personName.trim() || t.analytics.unspecifiedPerson}
+                    </p>
+                    <div className="mt-7 border-b border-dashed border-slate-400" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500">{t.analytics.signatureDateLabel}</p>
+                    <p className="mt-1 font-data text-sm font-bold text-slate-900 tabular-nums">
+                      <span dir="ltr" className="inline-block">
+                        {formatDateDisplay(today, settings.dateFormat)}
+                      </span>
+                    </p>
+                    <div className="mt-7 border-b border-dashed border-slate-400" />
+                  </div>
+                </div>
+                <p className="mt-4 text-center text-[11px] text-slate-500">{t.analytics.signatureNote}</p>
+              </footer>
+            )}
+          </article>
         </div>
       )}
     </div>

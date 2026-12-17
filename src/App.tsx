@@ -97,9 +97,14 @@ export default function App() {
   }, []);
 
   const todayStr = getTodayIsoDate();
+  const configuredCompanyNames = useMemo(
+    () => settings.companies.map((c) => c.name),
+    [settings.companies]
+  );
+
   const stats = useMemo(
-    () => computeDashboardStats(records, todayStr, companyFilter),
-    [records, todayStr, companyFilter]
+    () => computeDashboardStats(records, todayStr, companyFilter, configuredCompanyNames),
+    [records, todayStr, companyFilter, configuredCompanyNames]
   );
 
   const handleOpenNewLog = () => {
@@ -112,6 +117,10 @@ export default function App() {
     const updatedSettings: AppSettings = {
       ...settings,
       lastSavedRate: record.ratePerParcel,
+      lastSavedRatesByCompany: {
+        ...(settings.lastSavedRatesByCompany ?? {}),
+        [record.company]: record.ratePerParcel,
+      },
       lastSavedCompany: record.company,
     };
     await saveSettings(updatedSettings);

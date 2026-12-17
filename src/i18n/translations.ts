@@ -22,6 +22,7 @@ export interface Translations {
     reset: string;
     exportCsv: string;
     exportJson: string;
+    exportHtml: string;
     printReport: string;
     downloadBackup: string;
     restoreBackup: string;
@@ -171,14 +172,50 @@ export interface Translations {
     reportBestIncomeDay: string;
     reportBestProdDay: string;
     reportEmpty: string;
+    officialStatementBadge: string;
+    documentTitleLabel: string;
+    defaultDocumentTitle: string;
+    personNameLabel: string;
+    personNamePlaceholder: string;
+    unspecifiedPerson: string;
+    referenceLabel: string;
+    issueDateLabel: string;
+    companyScopeLabel: string;
+    currencyLabel: string;
+    customizeExportTitle: string;
+    toggleSummary: string;
+    toggleCompanyBreakdown: string;
+    toggleDailyTable: string;
+    toggleNotes: string;
+    toggleSignature: string;
+    companyBreakdownTitle: string;
+    shareLabel: string;
+    signaturePersonLabel: string;
+    signatureDateLabel: string;
+    signatureNote: string;
   };
   settings: {
     title: string;
     subtitle: string;
     generalSection: string;
+    driverNameLabel: string;
+    driverNamePlaceholder: string;
+    driverNameHint: string;
     defaultRateLabel: string;
     defaultRateHint: string;
     defaultCompanyLabel: string;
+    companiesSection: string;
+    companiesDesc: string;
+    companyNameCol: string;
+    companyRateCol: string;
+    addCompanyPlaceholder: string;
+    addCompanyBtn: string;
+    deleteCompanyBtn: string;
+    lastCompanyHint: string;
+    errCompanyEmpty: string;
+    errCompanyExists: string;
+    companyAddedSuccess: string;
+    companyDeletedSuccess: string;
     currencyLabel: string;
     languageLabel: string;
     dateFormatLabel: string;
@@ -236,7 +273,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reset: 'إعادة ضبط',
       exportCsv: 'تصدير CSV',
       exportJson: 'تصدير JSON',
-      printReport: 'طباعة التقرير',
+      exportHtml: 'تصدير مستند رسمي HTML',
+      printReport: 'طباعة / حفظ PDF',
       downloadBackup: 'تنزيل نسخة احتياطية JSON',
       restoreBackup: 'استعادة نسخة احتياطية',
       installApp: 'تثبيت التطبيق على الجهاز',
@@ -385,19 +423,55 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reportBestIncomeDay: 'أعلى يوم دخلاً',
       reportBestProdDay: 'أعلى يوم إنتاجية',
       reportEmpty: 'لا توجد سجلات عمل ضمن نطاق هذا التقرير.',
+      officialStatementBadge: 'كشف رسمي لتوزيع الطرود والأرباح',
+      documentTitleLabel: 'عنوان التقرير الرسمي',
+      defaultDocumentTitle: 'كشف حساب توزيع الطرود والأرباح',
+      personNameLabel: 'اسم الشخص / السائق',
+      personNamePlaceholder: 'أدخل الاسم ليظهر في التقرير',
+      unspecifiedPerson: 'غير محدد',
+      referenceLabel: 'رقم المرجع',
+      issueDateLabel: 'تاريخ الإصدار',
+      companyScopeLabel: 'نطاق الشركات',
+      currencyLabel: 'العملة',
+      customizeExportTitle: 'خيارات التصدير المرن ومحتوى التقرير',
+      toggleSummary: 'ملخص المؤشرات المالية',
+      toggleCompanyBreakdown: 'تفصيل حسب الشركة',
+      toggleDailyTable: 'جدول الأيام التفصيلي',
+      toggleNotes: 'عمود الملاحظات',
+      toggleSignature: 'خانة التوقيع والاعتماد',
+      companyBreakdownTitle: 'ملخص الأداء حسب الشركة',
+      shareLabel: 'الحصة %',
+      signaturePersonLabel: 'اسم وتوقيع الشخص المعني',
+      signatureDateLabel: 'التاريخ والاعتماد',
+      signatureNote: 'صادر إلكترونياً من سجل متتبع الطرود المحلي — جميع المبالغ محسوبة حسب السجلات المعتمدة.',
     },
     settings: {
       title: 'الإعدادات والنسخ الاحتياطي',
-      subtitle: 'تخصيص اللغة والعملة وإدارة النسخ الاحتياطي المحلي',
-      generalSection: 'التفضيلات الأساسية',
-      defaultRateLabel: 'أجرة الطرد الافتراضية',
-      defaultRateHint: 'تُطبق على الأيام الجديدة القادمة فقط ولا تعدّل أجور الأيام السابقة المحفوظة.',
+      subtitle: 'تخصيص البيانات الشخصية والشركات وأجور الطرود والنسخ الاحتياطي',
+      generalSection: 'البيانات الشخصية والتفضيلات الأساسية',
+      driverNameLabel: 'اسم الشخص / السائق',
+      driverNamePlaceholder: 'مثال: أحمد محمد',
+      driverNameHint: 'يظهر تلقائياً في ترويسة التقارير الرسمية والمستندات المُصدّرة.',
+      defaultRateLabel: 'أجرة الطرد',
+      defaultRateHint: 'تُطبق على الأيام الجديدة القادمة فقط لكل شركة ولا تعدّل أجور الأيام السابقة.',
       defaultCompanyLabel: 'الشركة الافتراضية',
+      companiesSection: 'الشركات وأجرة الطرد لكل شركة',
+      companiesDesc: 'عدّل أجرة الطرد لكل شركة بشكل منفصل، أو أضف شركة جديدة أو احذف شركة من القائمة.',
+      companyNameCol: 'اسم الشركة',
+      companyRateCol: 'أجرة الطرد',
+      addCompanyPlaceholder: 'اسم شركة جديدة (مثل DHL أو DPD)',
+      addCompanyBtn: 'إضافة شركة',
+      deleteCompanyBtn: 'حذف الشركة',
+      lastCompanyHint: 'يجب الإبقاء على شركة واحدة على الأقل.',
+      errCompanyEmpty: 'يرجى إدخال اسم الشركة.',
+      errCompanyExists: 'هذه الشركة موجودة بالفعل.',
+      companyAddedSuccess: 'تمت إضافة الشركة بنجاح.',
+      companyDeletedSuccess: 'تم حذف الشركة من القائمة (السجلات التاريخية السابقة تبقى محفوظة).',
       currencyLabel: 'العملة',
       languageLabel: 'لغة الواجهة واتجاه العرض',
       dateFormatLabel: 'تنسيق عرض التاريخ',
-      saveSettingsBtn: 'حفظ الإعدادات',
-      settingsSaved: 'تم حفظ الإعدادات بنجاح.',
+      saveSettingsBtn: 'حفظ الإعدادات والأجور',
+      settingsSaved: 'تم حفظ الإعدادات والأجور بنجاح.',
       backupSection: 'النسخ الاحتياطي واستعادة البيانات',
       autoSaveInfo: 'يتم حفظ جميع السجلات تلقائياً في قاعدة البيانات المحلية IndexedDB بعد كل عملية.',
       lastBackupLabel: 'آخر نسخة احتياطية',
@@ -448,7 +522,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reset: 'Zurücksetzen',
       exportCsv: 'CSV exportieren',
       exportJson: 'JSON exportieren',
-      printReport: 'Bericht drucken',
+      exportHtml: 'Offiziellen HTML-Bericht',
+      printReport: 'Drucken / Als PDF speichern',
       downloadBackup: 'JSON-Backup herunterladen',
       restoreBackup: 'Backup wiederherstellen',
       installApp: 'App installieren',
@@ -597,19 +672,55 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       reportBestIncomeDay: 'Einkommensstärkster Tag',
       reportBestProdDay: 'Produktivster Tag',
       reportEmpty: 'Keine Arbeitstage in diesem Berichtszeitraum vorhanden.',
+      officialStatementBadge: 'Offizielle Paket- und Verdienstabrechnung',
+      documentTitleLabel: 'Offizieller Berichtstitel',
+      defaultDocumentTitle: 'Leistungs- und Verdienstabrechnung',
+      personNameLabel: 'Name der Person / Fahrer',
+      personNamePlaceholder: 'Name für den offiziellen Bericht',
+      unspecifiedPerson: 'Nicht angegeben',
+      referenceLabel: 'Beleg-Nr.',
+      issueDateLabel: 'Ausstellungsdatum',
+      companyScopeLabel: 'Anbieterumfang',
+      currencyLabel: 'Währung',
+      customizeExportTitle: 'Flexible Export- und Berichtsoptionen',
+      toggleSummary: 'Finanz-Zusammenfassung',
+      toggleCompanyBreakdown: 'Aufschlüsselung nach Anbieter',
+      toggleDailyTable: 'Detaillierte Tagestabelle',
+      toggleNotes: 'Notizspalte einschließen',
+      toggleSignature: 'Unterschriftsfeld anzeigen',
+      companyBreakdownTitle: 'Leistungsübersicht nach Paketanbieter',
+      shareLabel: 'Anteil %',
+      signaturePersonLabel: 'Name & Unterschrift',
+      signatureDateLabel: 'Datum & Freigabe',
+      signatureNote: 'Elektronisch erstellt über den lokalen PaketTracker — alle Beträge gemäß erfasster Tagesdaten.',
     },
     settings: {
       title: 'Einstellungen & Backup',
-      subtitle: 'Sprache, Währung und lokale Datensicherung verwalten',
-      generalSection: 'Allgemeine Einstellungen',
-      defaultRateLabel: 'Standard-Vergütung pro Paket',
-      defaultRateHint: 'Gilt nur für zukünftige Einträge und verändert niemals frühere Arbeitstage.',
+      subtitle: 'Persönliche Angaben, Anbieter-Vergütungen und lokale Datensicherung verwalten',
+      generalSection: 'Persönliche Daten & Allgemeine Einstellungen',
+      driverNameLabel: 'Name der Person / Fahrer',
+      driverNamePlaceholder: 'z. B. Max Mustermann',
+      driverNameHint: 'Erscheint automatisch im Kopf offizieller Berichte und Exporte.',
+      defaultRateLabel: 'Paketvergütung',
+      defaultRateHint: 'Gilt nur für zukünftige Einträge je Unternehmen und ändert niemals frühere Arbeitstage.',
       defaultCompanyLabel: 'Standard-Paketanbieter',
+      companiesSection: 'Unternehmen & separate Paketvergütung',
+      companiesDesc: 'Vergütung pro Unternehmen separat anpassen, neue Unternehmen hinzufügen oder entfernen.',
+      companyNameCol: 'Unternehmen',
+      companyRateCol: 'Vergütung pro Paket',
+      addCompanyPlaceholder: 'Neuer Anbieter (z. B. DHL oder DPD)',
+      addCompanyBtn: 'Hinzufügen',
+      deleteCompanyBtn: 'Unternehmen löschen',
+      lastCompanyHint: 'Mindestens ein Unternehmen muss aktiv bleiben.',
+      errCompanyEmpty: 'Bitte geben Sie einen Unternehmensnamen ein.',
+      errCompanyExists: 'Dieses Unternehmen existiert bereits.',
+      companyAddedSuccess: 'Unternehmen erfolgreich hinzugefügt.',
+      companyDeletedSuccess: 'Unternehmen entfernt (frühere Verlaufsdaten bleiben erhalten).',
       currencyLabel: 'Währung',
       languageLabel: 'Sprache & Textrichtung',
       dateFormatLabel: 'Datumsformat',
-      saveSettingsBtn: 'Einstellungen speichern',
-      settingsSaved: 'Einstellungen gespeichert.',
+      saveSettingsBtn: 'Einstellungen & Vergütungen speichern',
+      settingsSaved: 'Einstellungen und Vergütungen gespeichert.',
       backupSection: 'Datensicherung & Wiederherstellung',
       autoSaveInfo: 'Alle Änderungen werden automatisch nach jeder Aktion lokal in IndexedDB gespeichert.',
       lastBackupLabel: 'Letztes Backup',

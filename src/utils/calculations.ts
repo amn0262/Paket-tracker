@@ -1,5 +1,5 @@
 import {
-  PARCEL_COMPANIES,
+  DEFAULT_COMPANIES,
   type AnalyticsSummary,
   type AppSettings,
   type ChartBucket,
@@ -11,8 +11,8 @@ import {
   type DateFormatStyle,
   type DayHighlight,
   type Language,
-  type ParcelCompany,
   type PeriodComparison,
+  type ReportExportOptions,
   type ReportScope,
   type ReportSummary,
   type WorkDayRecord,
@@ -20,6 +20,29 @@ import {
 
 export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function getRateForCompany(
+  settings: AppSettings,
+  companyName: string
+): { rate: number; isLastSaved: boolean } {
+  const lastSaved = settings.lastSavedRatesByCompany?.[companyName];
+  if (typeof lastSaved === 'number' && Number.isFinite(lastSaved) && lastSaved >= 0) {
+    return { rate: roundCurrency(lastSaved), isLastSaved: true };
+  }
+  const configured = settings.companies?.find((c) => c.name === companyName);
+  if (configured && Number.isFinite(configured.defaultRate) && configured.defaultRate >= 0) {
+    return { rate: roundCurrency(configured.defaultRate), isLastSaved: false };
+  }
+  if (
+    settings.lastSavedCompany === companyName &&
+    typeof settings.lastSavedRate === 'number' &&
+    Number.isFinite(settings.lastSavedRate) &&
+    settings.lastSavedRate >= 0
+  ) {
+    return { rate: roundCurrency(settings.lastSavedRate), isLastSaved: true };
+  }
+  return { rate: roundCurrency(settings.defaultRate), isLastSaved: false };
 }
 
 export function computeDayEarnings(record: Pick<WorkDayRecord, 'delivered' | 'ratePerParcel'>): number {
@@ -189,20 +212,48 @@ function aggregateByCalendarDate(records: WorkDayRecord[]): DayHighlight[] {
   return Array.from(byDate.values());
 }
 
-function computeCompanyBreakdown(allWorkRecords: WorkDayRecord[]): Record<ParcelCompany, CompanyStats> {
+export function getOrderedCompanies(
+  configuredCompanyNames: string[],
+  records: WorkDayRecord[]
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const name of configuredCompanyNames) {
+    const trimmed = name.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      ordered.push(trimmed);
+    }
+  }
+  for (const r of records) {
+    const c = (r.company ?? 'Temu').trim();
+    if (c && !seen.has(c)) {
+      seen.add(c);
+      ordered.push(c);
+    }
+  }
+  return ordered;
+}
+
+function computeCompanyBreakdown(
+  allWorkRecords: WorkDayRecord[],
+  configuredCompanyNames: string[]
+): { breakdown: Record<string, CompanyStats>; order: string[] } {
   const grandTotalEarnings = roundCurrency(
     allWorkRecords.reduce((sum, r) => sum + computeDayEarnings(r), 0)
   );
 
-  const result = {} as Record<ParcelCompany, CompanyStats>;
-  for (const company of PARCEL_COMPANIES) {
+  const order = getOrderedCompanies(configuredCompanyNames, allWorkRecords);
+  const breakdown: Record<string, CompanyStats> = {};
+
+  for (const company of order) {
     const companyRecords = allWorkRecords.filter((r) => (r.company ?? 'Temu') === company);
     const delivered = companyRecords.reduce((s, r) => s + r.delivered, 0);
     const returned = companyRecords.reduce((s, r) => s + r.returned, 0);
     const earnings = roundCurrency(companyRecords.reduce((s, r) => s + computeDayEarnings(r), 0));
     const uniqueDays = new Set(companyRecords.map((r) => r.date)).size;
 
-    result[company] = {
+    breakdown[company] = {
       company,
       delivered,
       returned,
@@ -213,16 +264,20 @@ function computeCompanyBreakdown(allWorkRecords: WorkDayRecord[]): Record<Parcel
       sharePercent: grandTotalEarnings > 0 ? Math.round((earnings / grandTotalEarnings) * 1000) / 10 : 0,
     };
   }
-  return result;
+  return { breakdown, order };
 }
 
 export function computeDashboardStats(
   records: WorkDayRecord[],
   referenceDateStr: string = getTodayIsoDate(),
-  companyFilter: CompanyFilter = 'all'
+  companyFilter: CompanyFilter = 'all',
+  configuredCompanyNames: string[] = DEFAULT_COMPANIES.map((c) => c.name)
 ): DashboardStats {
   const allWorkDays = records.filter(isWorkDay);
-  const companyBreakdown = computeCompanyBreakdown(allWorkDays);
+  const { breakdown: companyBreakdown, order: companyOrder } = computeCompanyBreakdown(
+    allWorkDays,
+    configuredCompanyNames
+  );
 
   const filteredRecords =
     companyFilter === 'all'
@@ -360,6 +415,7 @@ export function computeDashboardStats(
     bestParcelsDay,
     lowestProductivityDay,
     companyBreakdown,
+    companyOrder,
   };
 }
 
@@ -578,10 +634,14 @@ export function generateReport(
   const workDaysCount = dailyTotals.length;
   const totalProcessed = totalDelivered + totalReturned;
 
+  const { breakdown, order } = computeCompanyBreakdown(filtered, []);
+  const companyBreakdown = order.map((name) => breakdown[name]).filter(Boolean);
+
   return {
     scope,
     fromDate,
     toDate,
+    companyFilter,
     workDaysCount,
     totalDelivered,
     totalReturned,
@@ -592,6 +652,7 @@ export function generateReport(
     returnRatePercent: totalProcessed > 0 ? (totalReturned / totalProcessed) * 100 : 0,
     highestIncomeDay,
     highestProductivityDay,
+    companyBreakdown,
     records: filtered,
   };
 }
@@ -604,88 +665,201 @@ function escapeCsvCell(val: string | number): string {
   return str;
 }
 
+export interface CsvExportHeaders {
+  date: string;
+  company: string;
+  delivered: string;
+  returned: string;
+  processed: string;
+  rate: string;
+  earnings: string;
+  notes: string;
+  summaryTitle: string;
+  workDays: string;
+  totalDelivered: string;
+  totalReturned: string;
+  totalEarnings: string;
+  avgEarnings: string;
+  avgParcels: string;
+  personLabel?: string;
+  companyScopeLabel?: string;
+  companyBreakdownTitle?: string;
+  shareLabel?: string;
+  companyAllLabel?: string;
+}
+
 export function buildReportCsv(
   report: ReportSummary,
   settings: AppSettings,
-  headers: {
-    date: string;
-    company: string;
-    delivered: string;
-    returned: string;
-    processed: string;
-    rate: string;
-    earnings: string;
-    notes: string;
-    summaryTitle: string;
-    workDays: string;
-    totalDelivered: string;
-    totalReturned: string;
-    totalEarnings: string;
-    avgEarnings: string;
-    avgParcels: string;
-  }
+  headers: CsvExportHeaders,
+  options?: Partial<ReportExportOptions>
 ): string {
-  const rows: string[] = [];
-  rows.push([
-    headers.date,
-    headers.company,
-    headers.delivered,
-    headers.returned,
-    headers.processed,
-    headers.rate,
-    headers.earnings,
-    headers.notes,
-  ].map(escapeCsvCell).join(','));
+  const opts: ReportExportOptions = {
+    personName: options?.personName ?? settings.driverName ?? '',
+    documentTitle: options?.documentTitle ?? headers.summaryTitle,
+    includeSummary: options?.includeSummary ?? true,
+    includeCompanyBreakdown: options?.includeCompanyBreakdown ?? true,
+    includeDailyTable: options?.includeDailyTable ?? true,
+    includeNotes: options?.includeNotes ?? true,
+    includeSignature: options?.includeSignature ?? true,
+  };
 
-  for (const r of report.records) {
-    rows.push([
-      formatDateDisplay(r.date, settings.dateFormat),
-      r.company ?? 'Temu',
-      r.delivered,
-      r.returned,
-      computeDayProcessed(r),
-      r.ratePerParcel.toFixed(2),
-      computeDayEarnings(r).toFixed(2),
-      r.notes,
-    ].map(escapeCsvCell).join(','));
+  const rows: string[] = [];
+
+  // Formal Header Metadata
+  if (opts.documentTitle.trim()) {
+    rows.push([opts.documentTitle.trim()].map(escapeCsvCell).join(','));
+  }
+  if (opts.personName.trim() && headers.personLabel) {
+    rows.push([headers.personLabel, opts.personName.trim()].map(escapeCsvCell).join(','));
+  }
+  rows.push(
+    [
+      headers.summaryTitle,
+      `${formatDateDisplay(report.fromDate, settings.dateFormat)} - ${formatDateDisplay(
+        report.toDate,
+        settings.dateFormat
+      )}`,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  if (headers.companyScopeLabel) {
+    const scopeName =
+      report.companyFilter === 'all'
+        ? headers.companyAllLabel ?? 'All'
+        : report.companyFilter;
+    rows.push([headers.companyScopeLabel, scopeName].map(escapeCsvCell).join(','));
+  }
+  rows.push('');
+
+  if (opts.includeDailyTable) {
+    const tableHeaders = [
+      headers.date,
+      headers.company,
+      headers.delivered,
+      headers.returned,
+      headers.processed,
+      headers.rate,
+      headers.earnings,
+    ];
+    if (opts.includeNotes) {
+      tableHeaders.push(headers.notes);
+    }
+    rows.push(tableHeaders.map(escapeCsvCell).join(','));
+
+    for (const r of report.records) {
+      const cols: Array<string | number> = [
+        formatDateDisplay(r.date, settings.dateFormat),
+        r.company ?? 'Temu',
+        r.delivered,
+        r.returned,
+        computeDayProcessed(r),
+        r.ratePerParcel.toFixed(2),
+        computeDayEarnings(r).toFixed(2),
+      ];
+      if (opts.includeNotes) {
+        cols.push(r.notes);
+      }
+      rows.push(cols.map(escapeCsvCell).join(','));
+    }
+    rows.push('');
   }
 
-  rows.push('');
-  rows.push([headers.summaryTitle, `${formatDateDisplay(report.fromDate, settings.dateFormat)} - ${formatDateDisplay(report.toDate, settings.dateFormat)}`].map(escapeCsvCell).join(','));
-  rows.push([headers.workDays, report.workDaysCount].map(escapeCsvCell).join(','));
-  rows.push([headers.totalDelivered, report.totalDelivered].map(escapeCsvCell).join(','));
-  rows.push([headers.totalReturned, report.totalReturned].map(escapeCsvCell).join(','));
-  rows.push([headers.totalEarnings, `${report.totalEarnings.toFixed(2)} ${settings.currency}`].map(escapeCsvCell).join(','));
-  rows.push([headers.avgEarnings, `${report.avgDailyEarnings.toFixed(2)} ${settings.currency}`].map(escapeCsvCell).join(','));
-  rows.push([headers.avgParcels, report.avgDailyParcels.toFixed(1)].map(escapeCsvCell).join(','));
+  if (opts.includeCompanyBreakdown && report.companyBreakdown.length > 0) {
+    rows.push([headers.companyBreakdownTitle ?? headers.company].map(escapeCsvCell).join(','));
+    rows.push(
+      [
+        headers.company,
+        headers.workDays,
+        headers.delivered,
+        headers.returned,
+        headers.earnings,
+        headers.shareLabel ?? '%',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    for (const c of report.companyBreakdown) {
+      rows.push(
+        [
+          c.company,
+          c.workDaysCount,
+          c.delivered,
+          c.returned,
+          `${c.earnings.toFixed(2)} ${settings.currency}`,
+          `${c.sharePercent.toFixed(1)}%`,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
+    rows.push('');
+  }
+
+  if (opts.includeSummary) {
+    rows.push([headers.workDays, report.workDaysCount].map(escapeCsvCell).join(','));
+    rows.push([headers.totalDelivered, report.totalDelivered].map(escapeCsvCell).join(','));
+    rows.push([headers.totalReturned, report.totalReturned].map(escapeCsvCell).join(','));
+    rows.push([headers.totalEarnings, `${report.totalEarnings.toFixed(2)} ${settings.currency}`].map(escapeCsvCell).join(','));
+    rows.push([headers.avgEarnings, `${report.avgDailyEarnings.toFixed(2)} ${settings.currency}`].map(escapeCsvCell).join(','));
+    rows.push([headers.avgParcels, report.avgDailyParcels.toFixed(1)].map(escapeCsvCell).join(','));
+  }
 
   return '\uFEFF' + rows.join('\r\n');
 }
 
-export function buildReportJson(report: ReportSummary, settings: AppSettings): string {
-  return JSON.stringify(
-    {
-      exportedAt: new Date().toISOString(),
-      currency: settings.currency,
-      dateFormat: settings.dateFormat,
-      period: {
-        scope: report.scope,
-        from: report.fromDate,
-        to: report.toDate,
-      },
-      summary: {
-        workDaysCount: report.workDaysCount,
-        totalDelivered: report.totalDelivered,
-        totalReturned: report.totalReturned,
-        totalProcessed: report.totalProcessed,
-        totalEarnings: report.totalEarnings,
-        avgDailyEarnings: report.avgDailyEarnings,
-        avgDailyParcels: Math.round(report.avgDailyParcels * 100) / 100,
-        returnRatePercent: Math.round(report.returnRatePercent * 100) / 100,
-        highestIncomeDay: report.highestIncomeDay,
-        highestProductivityDay: report.highestProductivityDay,
-      },
-      records: report.records.map((r) => ({
+export function buildReportJson(
+  report: ReportSummary,
+  settings: AppSettings,
+  options?: Partial<ReportExportOptions>
+): string {
+  const opts: ReportExportOptions = {
+    personName: options?.personName ?? settings.driverName ?? '',
+    documentTitle: options?.documentTitle ?? '',
+    includeSummary: options?.includeSummary ?? true,
+    includeCompanyBreakdown: options?.includeCompanyBreakdown ?? true,
+    includeDailyTable: options?.includeDailyTable ?? true,
+    includeNotes: options?.includeNotes ?? true,
+    includeSignature: options?.includeSignature ?? true,
+  };
+
+  const payload: Record<string, unknown> = {
+    exportedAt: new Date().toISOString(),
+    documentTitle: opts.documentTitle.trim() || undefined,
+    personName: opts.personName.trim() || undefined,
+    currency: settings.currency,
+    dateFormat: settings.dateFormat,
+    companyFilter: report.companyFilter,
+    period: {
+      scope: report.scope,
+      from: report.fromDate,
+      to: report.toDate,
+    },
+  };
+
+  if (opts.includeSummary) {
+    payload.summary = {
+      workDaysCount: report.workDaysCount,
+      totalDelivered: report.totalDelivered,
+      totalReturned: report.totalReturned,
+      totalProcessed: report.totalProcessed,
+      totalEarnings: report.totalEarnings,
+      avgDailyEarnings: report.avgDailyEarnings,
+      avgDailyParcels: Math.round(report.avgDailyParcels * 100) / 100,
+      returnRatePercent: Math.round(report.returnRatePercent * 100) / 100,
+      highestIncomeDay: report.highestIncomeDay,
+      highestProductivityDay: report.highestProductivityDay,
+    };
+  }
+
+  if (opts.includeCompanyBreakdown) {
+    payload.companyBreakdown = report.companyBreakdown;
+  }
+
+  if (opts.includeDailyTable) {
+    payload.records = report.records.map((r) => {
+      const row: Record<string, unknown> = {
         date: r.date,
         company: r.company ?? 'Temu',
         delivered: r.delivered,
@@ -693,10 +867,243 @@ export function buildReportJson(report: ReportSummary, settings: AppSettings): s
         processed: computeDayProcessed(r),
         ratePerParcel: r.ratePerParcel,
         earnings: computeDayEarnings(r),
-        notes: r.notes,
-      })),
-    },
-    null,
-    2
+      };
+      if (opts.includeNotes) {
+        row.notes = r.notes;
+      }
+      return row;
+    });
+  }
+
+  return JSON.stringify(payload, null, 2);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export interface OfficialHtmlLabels {
+  brandName: string;
+  statementBadge: string;
+  personLabel: string;
+  unspecifiedPerson: string;
+  issueDateLabel: string;
+  referenceLabel: string;
+  periodLabel: string;
+  companyScopeLabel: string;
+  companyAllLabel: string;
+  currencyLabel: string;
+  workDays: string;
+  delivered: string;
+  returned: string;
+  totalEarnings: string;
+  avgEarnings: string;
+  avgParcels: string;
+  bestIncomeDay: string;
+  bestProdDay: string;
+  companyBreakdownTitle: string;
+  colDate: string;
+  colCompany: string;
+  colDelivered: string;
+  colReturned: string;
+  colProcessed: string;
+  colRate: string;
+  colEarnings: string;
+  colNotes: string;
+  shareLabel: string;
+  signaturePersonLabel: string;
+  signatureDateLabel: string;
+  signatureNote: string;
+  emptyRowsText: string;
+}
+
+export function buildOfficialReportHtml(
+  report: ReportSummary,
+  settings: AppSettings,
+  labels: OfficialHtmlLabels,
+  options: ReportExportOptions,
+  issueIsoDate: string = getTodayIsoDate()
+): string {
+  const dir = settings.language === 'ar' ? 'rtl' : 'ltr';
+  const lang = settings.language;
+  const titleText = escapeHtml(options.documentTitle.trim() || labels.statementBadge);
+  const personDisplay = escapeHtml(options.personName.trim() || labels.unspecifiedPerson);
+  const companyScopeText = escapeHtml(
+    report.companyFilter === 'all' ? labels.companyAllLabel : report.companyFilter
   );
+  const refCode = `PT-${report.fromDate.replace(/-/g, '')}-${report.toDate.replace(/-/g, '')}`;
+
+  const summaryHtml = options.includeSummary
+    ? `<section class="grid-summary">
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.workDays)}</div><div class="kpi-val">${escapeHtml(formatNumber(report.workDaysCount))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.delivered)}</div><div class="kpi-val green">${escapeHtml(formatNumber(report.totalDelivered))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.returned)}</div><div class="kpi-val red">${escapeHtml(formatNumber(report.totalReturned))}</div></div>
+        <div class="kpi highlight"><div class="kpi-label">${escapeHtml(labels.totalEarnings)}</div><div class="kpi-val green">${escapeHtml(formatCurrency(report.totalEarnings, settings.currency))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.avgEarnings)}</div><div class="kpi-val">${escapeHtml(formatCurrency(report.avgDailyEarnings, settings.currency))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.avgParcels)}</div><div class="kpi-val">${escapeHtml(formatNumber(report.avgDailyParcels, 1))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.bestIncomeDay)}</div><div class="kpi-val">${report.highestIncomeDay ? escapeHtml(formatCurrency(report.highestIncomeDay.earnings, settings.currency)) : '—'}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(labels.bestProdDay)}</div><div class="kpi-val">${report.highestProductivityDay ? escapeHtml(formatNumber(report.highestProductivityDay.delivered)) : '—'}</div></div>
+      </section>`
+    : '';
+
+  const companyHtml =
+    options.includeCompanyBreakdown && report.companyBreakdown.length > 0
+      ? `<section class="section">
+          <h2>${escapeHtml(labels.companyBreakdownTitle)}</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>${escapeHtml(labels.colCompany)}</th>
+                <th class="num">${escapeHtml(labels.workDays)}</th>
+                <th class="num">${escapeHtml(labels.colDelivered)}</th>
+                <th class="num">${escapeHtml(labels.colReturned)}</th>
+                <th class="num">${escapeHtml(labels.colEarnings)}</th>
+                <th class="num">${escapeHtml(labels.shareLabel)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${report.companyBreakdown
+                .map(
+                  (c) => `<tr>
+                    <td><strong>${escapeHtml(c.company)}</strong></td>
+                    <td class="num"><span dir="ltr">${escapeHtml(formatNumber(c.workDaysCount))}</span></td>
+                    <td class="num green"><span dir="ltr">${escapeHtml(formatNumber(c.delivered))}</span></td>
+                    <td class="num red"><span dir="ltr">${escapeHtml(formatNumber(c.returned))}</span></td>
+                    <td class="num green"><span dir="ltr"><strong>${escapeHtml(formatCurrency(c.earnings, settings.currency))}</strong></span></td>
+                    <td class="num"><span dir="ltr">${escapeHtml(formatNumber(c.sharePercent, 1))}%</span></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </section>`
+      : '';
+
+  const tableHtml = options.includeDailyTable
+    ? `<section class="section">
+        ${
+          report.records.length === 0
+            ? `<p class="empty">${escapeHtml(labels.emptyRowsText)}</p>`
+            : `<table>
+                <thead>
+                  <tr>
+                    <th>${escapeHtml(labels.colDate)}</th>
+                    <th>${escapeHtml(labels.colCompany)}</th>
+                    <th class="num">${escapeHtml(labels.colDelivered)}</th>
+                    <th class="num">${escapeHtml(labels.colReturned)}</th>
+                    <th class="num">${escapeHtml(labels.colProcessed)}</th>
+                    <th class="num">${escapeHtml(labels.colRate)}</th>
+                    <th class="num">${escapeHtml(labels.colEarnings)}</th>
+                    ${options.includeNotes ? `<th>${escapeHtml(labels.colNotes)}</th>` : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${report.records
+                    .map(
+                      (r) => `<tr>
+                        <td class="mono">${escapeHtml(formatDateDisplay(r.date, settings.dateFormat))}</td>
+                        <td><strong>${escapeHtml(r.company ?? 'Temu')}</strong></td>
+                        <td class="num green"><span dir="ltr">${escapeHtml(formatNumber(r.delivered))}</span></td>
+                        <td class="num red"><span dir="ltr">${escapeHtml(formatNumber(r.returned))}</span></td>
+                        <td class="num"><span dir="ltr">${escapeHtml(formatNumber(computeDayProcessed(r)))}</span></td>
+                        <td class="num mono"><span dir="ltr">${escapeHtml(formatCurrency(r.ratePerParcel, settings.currency))}</span></td>
+                        <td class="num green mono"><span dir="ltr"><strong>${escapeHtml(formatCurrency(computeDayEarnings(r), settings.currency))}</strong></span></td>
+                        ${options.includeNotes ? `<td>${escapeHtml(r.notes || '—')}</td>` : ''}
+                      </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`
+        }
+      </section>`
+    : '';
+
+  const signatureHtml = options.includeSignature
+    ? `<footer class="signature-grid">
+        <div class="sig-box">
+          <div class="sig-label">${escapeHtml(labels.signaturePersonLabel)}</div>
+          <div class="sig-name">${personDisplay}</div>
+          <div class="sig-line"></div>
+        </div>
+        <div class="sig-box">
+          <div class="sig-label">${escapeHtml(labels.signatureDateLabel)}</div>
+          <div class="sig-name">${escapeHtml(formatDateDisplay(issueIsoDate, settings.dateFormat))}</div>
+          <div class="sig-line"></div>
+        </div>
+      </footer>
+      <p class="footer-note">${escapeHtml(labels.signatureNote)}</p>`
+    : '';
+
+  return `<!doctype html>
+<html lang="${lang}" dir="${dir}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${titleText} — ${personDisplay}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 24px; line-height: 1.5; }
+    .doc { max-width: 920px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-top: 6px solid #0F2942; padding: 32px; }
+    .doc-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 18px; }
+    .brand { font-size: 13px; font-weight: 700; color: #0F2942; letter-spacing: 0.02em; }
+    h1 { margin: 4px 0 0; font-size: 24px; color: #0F2942; }
+    .ref { text-align: end; font-size: 12px; color: #475569; }
+    .meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 14px; margin-top: 18px; }
+    .meta-label { font-size: 11px; color: #64748b; }
+    .meta-val { font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+    .grid-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
+    .kpi { border: 1px solid #e2e8f0; padding: 12px; background: #ffffff; }
+    .kpi.highlight { background: #f0fdf4; border-color: #bbf7d0; }
+    .kpi-label { font-size: 11px; color: #64748b; }
+    .kpi-val { font-size: 17px; font-weight: 800; color: #0F2942; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .green { color: #15803d; }
+    .red { color: #dc2626; }
+    .section { margin-top: 24px; }
+    .section h2 { font-size: 14px; color: #0F2942; margin: 0 0 10px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px 6px; text-align: start; }
+    th { background: #f8fafc; color: #334155; font-weight: 700; }
+    .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mono { font-variant-numeric: tabular-nums; }
+    .signature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 36px; padding-top: 18px; border-top: 1px solid #cbd5e1; }
+    .sig-label { font-size: 11px; color: #64748b; }
+    .sig-name { font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 4px; }
+    .sig-line { margin-top: 28px; border-bottom: 1px dashed #94a3b8; }
+    .footer-note { margin-top: 14px; font-size: 11px; color: #64748b; text-align: center; }
+    .empty { color: #64748b; font-size: 13px; text-align: center; padding: 20px 0; }
+    @media print { body { background: #fff; padding: 0; } .doc { border: none; border-top: 5px solid #0F2942; padding: 0; max-width: 100%; } }
+    @media (max-width: 640px) { .meta-grid, .grid-summary, .signature-grid { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <article class="doc">
+    <header class="doc-header">
+      <div>
+        <div class="brand">${escapeHtml(labels.brandName)}</div>
+        <h1>${titleText}</h1>
+      </div>
+      <div class="ref">
+        <div><strong>${escapeHtml(labels.referenceLabel)}:</strong> <span class="mono">${escapeHtml(refCode)}</span></div>
+        <div><strong>${escapeHtml(labels.issueDateLabel)}:</strong> <span class="mono">${escapeHtml(formatDateDisplay(issueIsoDate, settings.dateFormat))}</span></div>
+      </div>
+    </header>
+
+    <section class="meta-grid">
+      <div><div class="meta-label">${escapeHtml(labels.personLabel)}</div><div class="meta-val">${personDisplay}</div></div>
+      <div><div class="meta-label">${escapeHtml(labels.periodLabel)}</div><div class="meta-val mono">${escapeHtml(formatDateDisplay(report.fromDate, settings.dateFormat))} – ${escapeHtml(formatDateDisplay(report.toDate, settings.dateFormat))}</div></div>
+      <div><div class="meta-label">${escapeHtml(labels.companyScopeLabel)}</div><div class="meta-val">${companyScopeText}</div></div>
+      <div><div class="meta-label">${escapeHtml(labels.currencyLabel)}</div><div class="meta-val">${escapeHtml(settings.currency)}</div></div>
+    </section>
+
+    ${summaryHtml}
+    ${companyHtml}
+    ${tableHtml}
+    ${signatureHtml}
+  </article>
+</body>
+</html>`;
 }

@@ -1,17 +1,17 @@
 import { ArrowUpDown, Calendar, Eye, Pencil, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
-import {
-  type AppSettings,
-  type CompanyFilter,
-  PARCEL_COMPANIES,
-  type WorkDayRecord,
+import type {
+  AppSettings,
+  CompanyFilter,
+  WorkDayRecord,
 } from '../types/tracker';
 import {
   computeDayEarnings,
   formatCurrency,
   formatDateDisplay,
   formatNumber,
+  getOrderedCompanies,
 } from '../utils/calculations';
 
 interface HistoryViewProps {
@@ -48,6 +48,15 @@ export function HistoryView({
     }
     return Array.from(years).sort((a, b) => b.localeCompare(a));
   }, [records]);
+
+  const availableCompanies = useMemo(
+    () =>
+      getOrderedCompanies(
+        settings.companies.map((c) => c.name),
+        records
+      ),
+    [settings.companies, records]
+  );
 
   const monthNames = useMemo(() => {
     const locale = settings.language === 'ar' ? 'ar-EG' : 'de-DE';
@@ -138,7 +147,7 @@ export function HistoryView({
               className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-[#0F2942] focus:outline-none"
             >
               <option value="all">{t.history.companyAll}</option>
-              {PARCEL_COMPANIES.map((company) => (
+              {availableCompanies.map((company) => (
                 <option key={company} value={company}>
                   {company}
                 </option>
@@ -237,17 +246,17 @@ export function HistoryView({
                         <td className="py-3 px-3 font-semibold text-[#0F2942] whitespace-nowrap">
                           {companyName}
                         </td>
-                        <td className="py-3 px-3 text-end font-data font-semibold text-emerald-700 tabular-nums" dir="ltr">
-                          {formatNumber(rec.delivered)}
+                        <td className="py-3 px-3 text-end font-data font-semibold text-emerald-700 tabular-nums">
+                          <span dir="ltr" className="inline-block">{formatNumber(rec.delivered)}</span>
                         </td>
-                        <td className="py-3 px-3 text-end font-data font-semibold text-red-600 tabular-nums" dir="ltr">
-                          {formatNumber(rec.returned)}
+                        <td className="py-3 px-3 text-end font-data font-semibold text-red-600 tabular-nums">
+                          <span dir="ltr" className="inline-block">{formatNumber(rec.returned)}</span>
                         </td>
-                        <td className="py-3 px-3 text-end font-data text-slate-700 tabular-nums whitespace-nowrap" dir="ltr">
-                          {formatCurrency(rec.ratePerParcel, settings.currency)}
+                        <td className="py-3 px-3 text-end font-data text-slate-700 tabular-nums whitespace-nowrap">
+                          <span dir="ltr" className="inline-block">{formatCurrency(rec.ratePerParcel, settings.currency)}</span>
                         </td>
-                        <td className="py-3 px-3 text-end font-data font-bold text-emerald-700 tabular-nums whitespace-nowrap" dir="ltr">
-                          {formatCurrency(earnings, settings.currency)}
+                        <td className="py-3 px-3 text-end font-data font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                          <span dir="ltr" className="inline-block">{formatCurrency(earnings, settings.currency)}</span>
                         </td>
                         <td className="py-3 px-3 max-w-[220px] truncate text-slate-600" title={rec.notes}>
                           {rec.notes || '—'}

@@ -4,9 +4,19 @@ export type CurrencyCode = 'EUR' | 'USD' | 'CHF' | 'GBP';
 
 export type DateFormatStyle = 'DD.MM.YYYY' | 'YYYY-MM-DD' | 'DD/MM/YYYY';
 
-export type ParcelCompany = 'Temu' | 'Hermes';
+export type ParcelCompany = string;
 
-export const PARCEL_COMPANIES: ParcelCompany[] = ['Temu', 'Hermes'];
+export interface CompanyConfig {
+  name: string;
+  defaultRate: number;
+}
+
+export const DEFAULT_COMPANIES: CompanyConfig[] = [
+  { name: 'Temu', defaultRate: 1.2 },
+  { name: 'Hermes', defaultRate: 1.2 },
+];
+
+export const PARCEL_COMPANIES: string[] = DEFAULT_COMPANIES.map((c) => c.name);
 
 export type CompanyFilter = 'all' | ParcelCompany;
 
@@ -32,8 +42,11 @@ export interface AppSettings {
   language: Language;
   currency: CurrencyCode;
   dateFormat: DateFormatStyle;
+  driverName: string;
+  companies: CompanyConfig[];
   defaultRate: number;
   lastSavedRate: number | null;
+  lastSavedRatesByCompany: Record<string, number>;
   defaultCompany: ParcelCompany;
   lastSavedCompany: ParcelCompany | null;
   backupReminderDays: number;
@@ -44,8 +57,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'ar',
   currency: 'EUR',
   dateFormat: 'DD.MM.YYYY',
+  driverName: '',
+  companies: DEFAULT_COMPANIES.map((c) => ({ ...c })),
   defaultRate: 1.2,
   lastSavedRate: null,
+  lastSavedRatesByCompany: {},
   defaultCompany: 'Temu',
   lastSavedCompany: null,
   backupReminderDays: 7,
@@ -103,7 +119,8 @@ export interface DashboardStats {
   highestEarningsDay: DayHighlight | null;
   bestParcelsDay: DayHighlight | null;
   lowestProductivityDay: DayHighlight | null;
-  companyBreakdown: Record<ParcelCompany, CompanyStats>;
+  companyBreakdown: Record<string, CompanyStats>;
+  companyOrder: string[];
 }
 
 export interface ChartBucket {
@@ -137,6 +154,7 @@ export interface ReportSummary {
   scope: ReportScope;
   fromDate: string;
   toDate: string;
+  companyFilter: CompanyFilter;
   workDaysCount: number;
   totalDelivered: number;
   totalReturned: number;
@@ -147,5 +165,16 @@ export interface ReportSummary {
   returnRatePercent: number;
   highestIncomeDay: DayHighlight | null;
   highestProductivityDay: DayHighlight | null;
+  companyBreakdown: CompanyStats[];
   records: WorkDayRecord[];
+}
+
+export interface ReportExportOptions {
+  personName: string;
+  documentTitle: string;
+  includeSummary: boolean;
+  includeCompanyBreakdown: boolean;
+  includeDailyTable: boolean;
+  includeNotes: boolean;
+  includeSignature: boolean;
 }

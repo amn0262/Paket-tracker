@@ -1,9 +1,16 @@
-import { DEFAULT_SETTINGS, type AppSettings, type ParcelCompany, type WorkDayRecord } from '../types/tracker';
+import {
+  DEFAULT_COMPANIES,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type CompanyConfig,
+  type ParcelCompany,
+  type WorkDayRecord,
+} from '../types/tracker';
 import { isValidIsoDate, roundCurrency } from './calculations';
 
 export interface BackupPayload {
   app: 'PaketTracker';
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   exportedAt: string;
   settings: AppSettings;
   records: WorkDayRecord[];
@@ -29,7 +36,7 @@ export type BackupParseResult =
 export function createBackupPayload(records: WorkDayRecord[], settings: AppSettings): BackupPayload {
   return {
     app: 'PaketTracker',
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: new Date().toISOString(),
     settings,
     records: records.slice().sort((a, b) => b.date.localeCompare(a.date)),
@@ -68,10 +75,10 @@ export function validateAndParseBackup(rawText: string): BackupParseResult {
 
     let company: ParcelCompany = 'Temu';
     if (r.company !== undefined) {
-      if (r.company !== 'Temu' && r.company !== 'Hermes') {
+      if (typeof r.company !== 'string' || r.company.trim().length === 0 || r.company.trim().length > 60) {
         return { ok: false, errorCode: 'INVALID_RECORD', detail: `company:${String(r.company)}` };
       }
-      company = r.company;
+      company = r.company.trim();
     }
 
     const uniqKey = `${r.date}__${company}`;
@@ -139,12 +146,55 @@ export function validateAndParseBackup(rawText: string): BackupParseResult {
       ? roundCurrency(rawSettings.lastSavedRate)
       : null;
 
+  let companies: CompanyConfig[] = [];
+  if (Array.isArray(rawSettings.companies) && rawSettings.companies.length > 0) {
+    const seenNames = new Set<string>();
+    for (const c of rawSettings.companies) {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+      const cc = c as Record<string, unknown>;
+      if (
+        typeof cc.name === 'string' &&
+        cc.name.trim().length > 0 &&
+        typeof cc.defaultRate === 'number' &&
+        Number.isFinite(cc.defaultRate) &&
+        cc.defaultRate >= 0
+      ) {
+        const trimmed = cc.name.trim();
+        if (!seenNames.has(trimmed)) {
+          seenNames.add(trimmed);
+          companies.push({ name: trimmed, defaultRate: roundCurrency(cc.defaultRate) });
+        }
+      }
+    }
+  }
+  if (companies.length === 0) {
+    companies = DEFAULT_COMPANIES.map((c) => ({ name: c.name, defaultRate }));
+  }
+
   const defaultCompany: ParcelCompany =
-    rawSettings.defaultCompany === 'Hermes' ? 'Hermes' : 'Temu';
+    typeof rawSettings.defaultCompany === 'string' &&
+    companies.some((c) => c.name === rawSettings.defaultCompany)
+      ? rawSettings.defaultCompany
+      : companies[0].name;
+
   const lastSavedCompany: ParcelCompany | null =
-    rawSettings.lastSavedCompany === 'Temu' || rawSettings.lastSavedCompany === 'Hermes'
+    typeof rawSettings.lastSavedCompany === 'string' &&
+    companies.some((c) => c.name === rawSettings.lastSavedCompany)
       ? rawSettings.lastSavedCompany
       : null;
+
+  const lastSavedRatesByCompany: Record<string, number> = {};
+  if (
+    rawSettings.lastSavedRatesByCompany &&
+    typeof rawSettings.lastSavedRatesByCompany === 'object' &&
+    !Array.isArray(rawSettings.lastSavedRatesByCompany)
+  ) {
+    for (const [k, v] of Object.entries(rawSettings.lastSavedRatesByCompany as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        lastSavedRatesByCompany[k] = roundCurrency(v);
+      }
+    }
+  }
 
   const backupReminderDays =
     typeof rawSettings.backupReminderDays === 'number' &&
@@ -157,8 +207,11 @@ export function validateAndParseBackup(rawText: string): BackupParseResult {
     language: validLang,
     currency: validCurrency,
     dateFormat: validDateFormat,
-    defaultRate,
+    driverName: typeof rawSettings.driverName === 'string' ? rawSettings.driverName.trim() : '',
+    companies,
+    defaultRate: companies.find((c) => c.name === defaultCompany)?.defaultRate ?? defaultRate,
     lastSavedRate,
+    lastSavedRatesByCompany,
     defaultCompany,
     lastSavedCompany,
     backupReminderDays,
@@ -169,7 +222,7 @@ export function validateAndParseBackup(rawText: string): BackupParseResult {
     ok: true,
     data: {
       app: 'PaketTracker',
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
       settings,
       records: validatedRecords,

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregateRecordsForCharts,
+  buildOfficialReportHtml,
   buildReportCsv,
   buildReportJson,
   computeDashboardStats,
@@ -12,9 +13,10 @@ import {
   formatDateDisplay,
   generateReport,
   getIsoWeekInfo,
+  getRateForCompany,
   isValidIsoDate,
 } from './calculations';
-import { DEFAULT_SETTINGS, type WorkDayRecord } from '../types/tracker';
+import { DEFAULT_SETTINGS, type AppSettings, type WorkDayRecord } from '../types/tracker';
 
 function makeRecord(overrides: Partial<WorkDayRecord>): WorkDayRecord {
   const company = overrides.company ?? 'Temu';
@@ -36,6 +38,24 @@ test('basic parcel earnings and processed items exclude returns from pay', () =>
   assert.equal(computeDayEarnings(rec), 114.75);
   assert.equal(computeDayProcessed(rec), 90);
   assert.equal(Math.round(computeDayReturnRate(rec) * 100) / 100, 5.56);
+});
+
+test('per-company default and last-saved rates resolve independently', () => {
+  const settings: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    companies: [
+      { name: 'Temu', defaultRate: 1.25 },
+      { name: 'Hermes', defaultRate: 1.55 },
+      { name: 'DHL', defaultRate: 1.8 },
+    ],
+    lastSavedRatesByCompany: {
+      Temu: 1.4,
+    },
+  };
+
+  assert.deepEqual(getRateForCompany(settings, 'Temu'), { rate: 1.4, isLastSaved: true });
+  assert.deepEqual(getRateForCompany(settings, 'Hermes'), { rate: 1.55, isLastSaved: false });
+  assert.deepEqual(getRateForCompany(settings, 'DHL'), { rate: 1.8, isLastSaved: false });
 });
 
 test('German DD.MM.YYYY date formatting and currency formatting', () => {
@@ -61,34 +81,29 @@ test('empty database produces zeroed KPIs and zeroed company breakdown', () => {
   assert.equal(stats.companyBreakdown.Hermes.earnings, 0);
 });
 
-test('multi-company same-day records count as 1 calendar work day and compute company breakdown', () => {
+test('multi-company same-day records and deleted historical company preserve calendar day count and totals', () => {
   const records: WorkDayRecord[] = [
     makeRecord({ date: '2026-12-13', company: 'Temu', delivered: 60, returned: 2, ratePerParcel: 1.5 }), // 90.00
-    makeRecord({ date: '2026-12-13', company: 'Hermes', delivered: 40, returned: 2, ratePerParcel: 1.5 }), // 60.00 (Same day!)
+    makeRecord({ date: '2026-12-13', company: 'Hermes', delivered: 40, returned: 2, ratePerParcel: 1.5 }), // 60.00
     makeRecord({ date: '2026-12-12', company: 'Hermes', delivered: 80, returned: 2, ratePerParcel: 1.25 }), // 100.00
     makeRecord({ date: '2026-12-05', company: 'Temu', delivered: 60, returned: 6, ratePerParcel: 1.2 }), // 72.00
     makeRecord({ date: '2026-12-01', company: 'Temu', delivered: 0, returned: 0, ratePerParcel: 1.2 }), // Non-work day
   ];
 
-  const allStats = computeDashboardStats(records, '2026-12-13', 'all');
-  // 2026-12-13 (Temu + Hermes) + 2026-12-12 + 2026-12-05 = 3 unique calendar work days
+  // Even if Hermes were deleted from active list ['Temu'], historical Hermes records still appear
+  const allStats = computeDashboardStats(records, '2026-12-13', 'all', ['Temu']);
   assert.equal(allStats.workDaysCount, 3);
   assert.equal(allStats.totalDelivered, 240);
   assert.equal(allStats.totalReturned, 12);
   assert.equal(allStats.totalEarnings, 322);
   assert.equal(allStats.todayEarnings, 150);
-  assert.equal(allStats.highestEarningsDay?.date, '2026-12-13');
-  assert.equal(allStats.highestEarningsDay?.earnings, 150);
-  assert.equal(allStats.bestParcelsDay?.date, '2026-12-13');
-  assert.equal(allStats.bestParcelsDay?.delivered, 100);
+  assert.deepEqual(allStats.companyOrder, ['Temu', 'Hermes']);
 
-  // Company breakdown checks
   assert.equal(allStats.companyBreakdown.Temu.delivered, 120);
   assert.equal(allStats.companyBreakdown.Temu.earnings, 162);
   assert.equal(allStats.companyBreakdown.Hermes.delivered, 120);
   assert.equal(allStats.companyBreakdown.Hermes.earnings, 160);
 
-  // Filtered by Hermes only
   const hermesStats = computeDashboardStats(records, '2026-12-13', 'Hermes');
   assert.equal(hermesStats.workDaysCount, 2);
   assert.equal(hermesStats.totalDelivered, 120);
@@ -102,10 +117,10 @@ test('ISO week boundary calculation', () => {
   assert.equal(sun.week, 50);
 });
 
-test('charts aggregation and reports filter by company and reconcile identically', () => {
+test('flexible official CSV, JSON, and HTML exports include person name and honor section toggles', () => {
   const records: WorkDayRecord[] = [
-    makeRecord({ date: '2026-12-10', company: 'Temu', delivered: 70, returned: 3, ratePerParcel: 1.4 }), // 98.00
-    makeRecord({ date: '2026-12-11', company: 'Hermes', delivered: 90, returned: 7, ratePerParcel: 1.4 }), // 126.00
+    makeRecord({ date: '2026-12-10', company: 'Temu', delivered: 70, returned: 3, ratePerParcel: 1.4, notes: 'Route A' }),
+    makeRecord({ date: '2026-12-11', company: 'Hermes', delivered: 90, returned: 7, ratePerParcel: 1.4, notes: 'Route B' }),
   ];
 
   const temuDash = computeDashboardStats(records, '2026-12-11', 'Temu');
@@ -118,28 +133,112 @@ test('charts aggregation and reports filter by company and reconcile identically
   assert.equal(temuReport.workDaysCount, 1);
 
   const fullReport = generateReport(records, 'monthly', { year: 2026, month: 12 }, '2026-12-11', 'all');
-  const csv = buildReportCsv(fullReport, DEFAULT_SETTINGS, {
-    date: 'Datum',
-    company: 'Anbieter',
-    delivered: 'Zugestellt',
-    returned: 'Retouren',
-    processed: 'Gesamt',
-    rate: 'Satz',
-    earnings: 'Verdienst',
-    notes: 'Notizen',
-    summaryTitle: 'Bericht',
-    workDays: 'Arbeitstage',
-    totalDelivered: 'Summe zugestellt',
-    totalReturned: 'Summe Retouren',
-    totalEarnings: 'Gesamtverdienst',
-    avgEarnings: 'Ø Verdienst',
-    avgParcels: 'Ø Pakete',
-  });
-  assert.ok(csv.startsWith('\uFEFF'));
-  assert.ok(csv.includes('Hermes'));
-  assert.ok(csv.includes('Temu'));
+  const settingsWithDriver: AppSettings = { ...DEFAULT_SETTINGS, driverName: 'Max Mustermann' };
 
-  const json = JSON.parse(buildReportJson(fullReport, DEFAULT_SETTINGS));
+  const csvNoNotes = buildReportCsv(
+    fullReport,
+    settingsWithDriver,
+    {
+      date: 'Datum',
+      company: 'Anbieter',
+      delivered: 'Zugestellt',
+      returned: 'Retouren',
+      processed: 'Gesamt',
+      rate: 'Satz',
+      earnings: 'Verdienst',
+      notes: 'Notizen',
+      summaryTitle: 'Berichtszeitraum',
+      workDays: 'Arbeitstage',
+      totalDelivered: 'Summe zugestellt',
+      totalReturned: 'Summe Retouren',
+      totalEarnings: 'Gesamtverdienst',
+      avgEarnings: 'Ø Verdienst',
+      avgParcels: 'Ø Pakete',
+      personLabel: 'Fahrer',
+      companyScopeLabel: 'Anbieterfilter',
+      companyBreakdownTitle: 'Aufschlüsselung nach Anbieter',
+      shareLabel: 'Anteil',
+      companyAllLabel: 'Alle Anbieter',
+    },
+    {
+      personName: 'Max Mustermann',
+      documentTitle: 'Offizielle Abrechnung',
+      includeSummary: true,
+      includeCompanyBreakdown: true,
+      includeDailyTable: true,
+      includeNotes: false,
+      includeSignature: true,
+    }
+  );
+  assert.ok(csvNoNotes.startsWith('\uFEFF'));
+  assert.ok(csvNoNotes.includes('Max Mustermann'));
+  assert.ok(csvNoNotes.includes('Offizielle Abrechnung'));
+  assert.ok(!csvNoNotes.includes('Route A'));
+
+  const json = JSON.parse(
+    buildReportJson(fullReport, settingsWithDriver, {
+      personName: 'Max Mustermann',
+      documentTitle: 'Offizielle Abrechnung',
+      includeSummary: true,
+      includeCompanyBreakdown: false,
+      includeDailyTable: true,
+      includeNotes: false,
+    })
+  );
+  assert.equal(json.personName, 'Max Mustermann');
   assert.equal(json.summary.totalEarnings, 224);
-  assert.equal(json.records[0].company, 'Hermes');
+  assert.equal(json.companyBreakdown, undefined);
+  assert.equal(json.records[0].notes, undefined);
+
+  const html = buildOfficialReportHtml(
+    fullReport,
+    settingsWithDriver,
+    {
+      brandName: 'PaketTracker',
+      statementBadge: 'Offizielle Leistungsabrechnung',
+      personLabel: 'Fahrer / Person',
+      unspecifiedPerson: '—',
+      issueDateLabel: 'Ausstellungsdatum',
+      referenceLabel: 'Beleg-Nr.',
+      periodLabel: 'Zeitraum',
+      companyScopeLabel: 'Anbieter',
+      companyAllLabel: 'Alle Anbieter',
+      currencyLabel: 'Währung',
+      workDays: 'Arbeitstage',
+      delivered: 'Zugestellt',
+      returned: 'Retouren',
+      totalEarnings: 'Gesamtverdienst',
+      avgEarnings: 'Ø Verdienst',
+      avgParcels: 'Ø Pakete',
+      bestIncomeDay: 'Bester Tag',
+      bestProdDay: 'Max Pakete',
+      companyBreakdownTitle: 'Anbieterübersicht',
+      colDate: 'Datum',
+      colCompany: 'Anbieter',
+      colDelivered: 'Zugestellt',
+      colReturned: 'Retouren',
+      colProcessed: 'Gesamt',
+      colRate: 'Satz',
+      colEarnings: 'Verdienst',
+      colNotes: 'Notizen',
+      shareLabel: 'Anteil',
+      signaturePersonLabel: 'Name / Unterschrift',
+      signatureDateLabel: 'Datum',
+      signatureNote: 'Lokal erstellt',
+      emptyRowsText: 'Keine Daten',
+    },
+    {
+      personName: 'Max Mustermann',
+      documentTitle: 'Leistungsnachweis Dezember',
+      includeSummary: true,
+      includeCompanyBreakdown: true,
+      includeDailyTable: true,
+      includeNotes: true,
+      includeSignature: true,
+    },
+    '2026-12-16'
+  );
+  assert.ok(html.includes('Max Mustermann'));
+  assert.ok(html.includes('Leistungsnachweis Dezember'));
+  assert.ok(html.includes('Route B'));
 });

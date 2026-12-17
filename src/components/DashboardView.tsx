@@ -10,13 +10,12 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type { Translations } from '../i18n/translations';
-import {
-  PARCEL_COMPANIES,
-  type AppSettings,
-  type CompanyFilter,
-  type DashboardStats,
-  type PeriodComparison,
-  type WorkDayRecord,
+import type {
+  AppSettings,
+  CompanyFilter,
+  DashboardStats,
+  PeriodComparison,
+  WorkDayRecord,
 } from '../types/tracker';
 import {
   computeDayEarnings,
@@ -114,9 +113,9 @@ export function DashboardView({
         <div
           role="group"
           aria-label={t.logForm.companyLabel}
-          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
         >
-          {(['all', ...PARCEL_COMPANIES] as CompanyFilter[]).map((opt) => {
+          {(['all', ...stats.companyOrder] as CompanyFilter[]).map((opt) => {
             const active = companyFilter === opt;
             return (
               <button
@@ -247,12 +246,13 @@ export function DashboardView({
                 {t.dashboard.companyBreakdownTitle}
               </h2>
             </div>
-            <span className="text-xs text-slate-500">Temu · Hermes</span>
+            <span className="text-xs text-slate-500">{stats.companyOrder.join(' · ')}</span>
           </div>
 
           <div className="mt-3 flex-1 divide-y divide-slate-100">
-            {PARCEL_COMPANIES.map((company) => {
+            {stats.companyOrder.map((company, idx) => {
               const item = stats.companyBreakdown[company];
+              if (!item) return null;
               const isSelected = companyFilter === company;
               return (
                 <button
@@ -300,7 +300,7 @@ export function DashboardView({
                   <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        company === 'Temu' ? 'bg-[#0F2942]' : 'bg-emerald-600'
+                        idx % 2 === 0 ? 'bg-[#0F2942]' : 'bg-emerald-600'
                       }`}
                       style={{ width: `${Math.min(100, Math.max(0, item.sharePercent))}%` }}
                     />

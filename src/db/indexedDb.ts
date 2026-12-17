@@ -9,7 +9,66 @@ const SETTINGS_KEY = 'app_settings';
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function normalizeCompany(val: unknown): ParcelCompany {
-  return val === 'Hermes' ? 'Hermes' : 'Temu';
+  if (typeof val === 'string' && val.trim().length > 0) {
+    return val.trim();
+  }
+  return 'Temu';
+}
+
+function normalizeSettings(raw?: Partial<AppSettings>): AppSettings {
+  if (!raw) return { ...DEFAULT_SETTINGS, companies: DEFAULT_SETTINGS.companies.map((c) => ({ ...c })) };
+  const fallbackRate =
+    typeof raw.defaultRate === 'number' && Number.isFinite(raw.defaultRate) && raw.defaultRate >= 0
+      ? raw.defaultRate
+      : DEFAULT_SETTINGS.defaultRate;
+  const companies =
+    Array.isArray(raw.companies) && raw.companies.length > 0
+      ? raw.companies
+          .filter(
+            (c): c is { name: string; defaultRate: number } =>
+              !!c &&
+              typeof c.name === 'string' &&
+              c.name.trim().length > 0 &&
+              typeof c.defaultRate === 'number' &&
+              Number.isFinite(c.defaultRate) &&
+              c.defaultRate >= 0
+          )
+          .map((c) => ({ name: c.name.trim(), defaultRate: c.defaultRate }))
+      : DEFAULT_SETTINGS.companies.map((c) => ({ name: c.name, defaultRate: fallbackRate }));
+
+  const safeCompanies =
+    companies.length > 0
+      ? companies
+      : [{ name: 'Temu', defaultRate: fallbackRate }];
+
+  const defaultCompany =
+    typeof raw.defaultCompany === 'string' && safeCompanies.some((c) => c.name === raw.defaultCompany)
+      ? raw.defaultCompany
+      : safeCompanies[0].name;
+
+  const lastSavedRatesByCompany: Record<string, number> = {};
+  if (raw.lastSavedRatesByCompany && typeof raw.lastSavedRatesByCompany === 'object') {
+    for (const [k, v] of Object.entries(raw.lastSavedRatesByCompany)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        lastSavedRatesByCompany[k] = v;
+      }
+    }
+  }
+
+  return {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+    driverName: typeof raw.driverName === 'string' ? raw.driverName : '',
+    companies: safeCompanies,
+    defaultCompany,
+    defaultRate: safeCompanies.find((c) => c.name === defaultCompany)?.defaultRate ?? fallbackRate,
+    lastSavedRatesByCompany,
+    lastSavedCompany:
+      typeof raw.lastSavedCompany === 'string' &&
+      safeCompanies.some((c) => c.name === raw.lastSavedCompany)
+        ? raw.lastSavedCompany
+        : null,
+  };
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -136,8 +195,7 @@ export async function getSettings(): Promise<AppSettings> {
     | { key: string; value: AppSettings }
     | undefined;
   await txDone(tx);
-  if (!raw?.value) return { ...DEFAULT_SETTINGS };
-  return { ...DEFAULT_SETTINGS, ...raw.value };
+  return normalizeSettings(raw?.value);
 }
 
 export async function saveSettings(settings: AppSettings): Promise<void> {

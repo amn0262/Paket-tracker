@@ -1,11 +1,10 @@
 import { AlertTriangle, Check, Minus, Plus } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
-import {
-  PARCEL_COMPANIES,
-  type AppSettings,
-  type ParcelCompany,
-  type WorkDayRecord,
+import type {
+  AppSettings,
+  ParcelCompany,
+  WorkDayRecord,
 } from '../types/tracker';
 import {
   computeDayEarnings,
@@ -14,6 +13,7 @@ import {
   formatCurrency,
   formatDateDisplay,
   formatNumber,
+  getRateForCompany,
   getTodayIsoDate,
   isValidIsoDate,
   roundCurrency,
@@ -39,12 +39,25 @@ export function LogDayView({
   onCancel,
 }: LogDayViewProps) {
   const isEdit = !!editingRecord;
+  const availableCompanies = useMemo(() => {
+    const names = settings.companies.map((c) => c.name);
+    if (editingRecord?.company && !names.includes(editingRecord.company)) {
+      return [...names, editingRecord.company];
+    }
+    return names.length > 0 ? names : ['Temu'];
+  }, [settings.companies, editingRecord]);
+
+  const initialCompany: ParcelCompany = editingRecord
+    ? (editingRecord.company ?? availableCompanies[0])
+    : (settings.lastSavedCompany && availableCompanies.includes(settings.lastSavedCompany)
+        ? settings.lastSavedCompany
+        : availableCompanies.includes(settings.defaultCompany)
+        ? settings.defaultCompany
+        : availableCompanies[0]);
+
   const initialRate = editingRecord
     ? editingRecord.ratePerParcel
-    : (settings.lastSavedRate ?? settings.defaultRate);
-  const initialCompany: ParcelCompany = editingRecord
-    ? (editingRecord.company ?? 'Temu')
-    : (settings.lastSavedCompany ?? settings.defaultCompany ?? 'Temu');
+    : getRateForCompany(settings, initialCompany).rate;
 
   const [date, setDate] = useState<string>(editingRecord?.date ?? getTodayIsoDate());
   const [company, setCompany] = useState<ParcelCompany>(initialCompany);
@@ -62,27 +75,29 @@ export function LogDayView({
   useEffect(() => {
     if (editingRecord) {
       setDate(editingRecord.date);
-      setCompany(editingRecord.company ?? 'Temu');
+      setCompany(editingRecord.company ?? availableCompanies[0]);
       setDeliveredStr(String(editingRecord.delivered));
       setReturnedStr(String(editingRecord.returned));
       setRateStr(String(editingRecord.ratePerParcel));
       setNotes(editingRecord.notes);
     } else {
+      const nextComp =
+        settings.lastSavedCompany && availableCompanies.includes(settings.lastSavedCompany)
+          ? settings.lastSavedCompany
+          : availableCompanies.includes(settings.defaultCompany)
+          ? settings.defaultCompany
+          : availableCompanies[0];
       setDate(getTodayIsoDate());
-      setCompany(settings.lastSavedCompany ?? settings.defaultCompany ?? 'Temu');
+      setCompany(nextComp);
       setDeliveredStr('');
       setReturnedStr('0');
-      setRateStr(String(settings.lastSavedRate ?? settings.defaultRate));
+      setRateStr(String(getRateForCompany(settings, nextComp).rate));
       setNotes('');
     }
     setErrorMsg(null);
-  }, [
-    editingRecord,
-    settings.defaultRate,
-    settings.lastSavedRate,
-    settings.defaultCompany,
-    settings.lastSavedCompany,
-  ]);
+  }, [editingRecord, settings, availableCompanies]);
+
+  const rateLookup = useMemo(() => getRateForCompany(settings, company), [settings, company]);
 
   const duplicateExisting = useMemo(() => {
     return (
@@ -212,9 +227,9 @@ export function LogDayView({
               <div
                 role="group"
                 aria-label={t.logForm.companyLabel}
-                className="mt-1.5 grid grid-cols-2 gap-2"
+                className="mt-1.5 flex flex-wrap gap-2"
               >
-                {PARCEL_COMPANIES.map((comp) => {
+                {availableCompanies.map((comp) => {
                   const active = company === comp;
                   return (
                     <button
@@ -224,9 +239,12 @@ export function LogDayView({
                       aria-pressed={active}
                       onClick={() => {
                         setCompany(comp);
+                        if (!isEdit) {
+                          setRateStr(String(getRateForCompany(settings, comp).rate));
+                        }
                         setErrorMsg(null);
                       }}
-                      className={`min-h-[44px] rounded-xl border px-4 py-2 text-sm font-bold transition-colors ${
+                      className={`min-h-[44px] flex-1 min-w-[100px] rounded-xl border px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap ${
                         active
                           ? 'border-[#0F2942] bg-[#0F2942] text-white'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -386,7 +404,7 @@ export function LogDayView({
             />
             {!isEdit && (
               <p className="mt-1.5 text-xs text-slate-500">
-                {settings.lastSavedRate !== null ? t.logForm.rateHintLast : t.logForm.rateHintDefault}
+                {rateLookup.isLastSaved ? t.logForm.rateHintLast : t.logForm.rateHintDefault}
               </p>
             )}
           </div>
